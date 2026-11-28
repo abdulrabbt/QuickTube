@@ -272,13 +272,15 @@ private fun DiscoverTab(
                     }
                     AnimatedVisibility(clip != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
                         val url = clip.orEmpty()
-                        // Links QuickTube can download get the formats sheet; anything else is only opened.
+                        // Known links resolve and download as before. Any other link still goes through the same
+                        // formats sheet (the yt-dlp engine / page readers); if nothing is found there, the sheet's
+                        // own "Open in QuickTube browser" button falls back to the in-app browser.
                         val downloadable = vm.canDownload(url)
                         Row(
                             Modifier.padding(top = 14.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp))
                                 .background(MaterialTheme.colorScheme.primaryContainer)
                                 .pressable(scaleDown = 0.98f, onClick = {
-                                    if (downloadable) actions.downloadUrl(url) else actions.openUrl(url)
+                                    if (downloadable) actions.downloadUrl(url) else sheet.open(Urls.normalize(url))
                                 })
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -292,13 +294,13 @@ private fun DiscoverTab(
                                 Text(url, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = .75f))
                             }
-                            // Its own button: the formats sheet for links QuickTube can download, otherwise it just opens
-                            // the page (the card itself does the same).
+                            // Its own button: the formats sheet for the link, resolved natively or through the site
+                            // engine, with the sheet's browser fallback when the page has nothing.
                             Box(
                                 Modifier.size(44.dp).clip(CircleShape).background(ex.brand)
                                     .pressable(scaleDown = 0.9f, onClick = {
-                                        if (!downloadable) actions.openUrl(url)
-                                        else if (vm.opensInApp(url)) actions.downloadUrl(url) else sheet.open(Urls.normalize(url))
+                                        if (downloadable && vm.opensInApp(url)) actions.downloadUrl(url)
+                                        else sheet.open(Urls.normalize(url))
                                     }),
                                 contentAlignment = Alignment.Center,
                             ) {
