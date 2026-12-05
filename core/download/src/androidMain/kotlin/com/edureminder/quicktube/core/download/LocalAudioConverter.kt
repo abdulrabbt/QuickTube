@@ -168,11 +168,13 @@ class LocalAudioConverter(private val context: Context, private val analytics: A
         }
     }
 
-    /** Long videos write hundreds of MB through `cacheDir`: fail early instead of after filling the phone. */
+    /**
+     * Long videos write hundreds of MB through `cacheDir`: fail early instead of after filling the phone. The copy
+     * path only needs headroom, since its output is just the audio track (usually 1–5% of the video).
+     */
     private fun checkFreeSpace(info: VideoInfo, format: AudioFormatOption) {
-        val needed = if (format.kbps > 0) format.estimateBytes(info.durationSec) else info.sizeBytes / 4
-        val free = context.cacheDir.usableSpace
-        if (needed > 0 && free < needed + MIN_FREE_MARGIN) throw NotEnoughSpaceException()
+        val needed = format.estimateBytes(info.durationSec)
+        if (context.cacheDir.usableSpace < needed + MIN_FREE_MARGIN) throw NotEnoughSpaceException()
     }
 
     // ---- the "original audio" path: copy the audio track, no re-encode ----
@@ -222,14 +224,19 @@ class LocalAudioConverter(private val context: Context, private val analytics: A
                     val percent = (extractor.sampleTime / 1000 * 100 / durationMs).coerceIn(0, 100).toInt()
                     if (percent != lastPercent) {
                         lastPercent = percent
+                        currentCoroutineContext().ensureActive()
                         onProgress(percent / 100f)
                     }
                 }
                 extractor.advance()
             }
             m.stop()
+            currentCoroutineContext().ensureActive()
             onProgress(1f)
             return ext to outMime
+        } catch (e: CancellationException) {
+            // CancellationException is an IllegalStateException on the JVM: never turn Cancel into "unsupported".
+            throw e
         } catch (e: IllegalStateException) {
             // The platform muxer refused this track (e.g. a codec it can't store).
             throw UnsupportedAudioException()

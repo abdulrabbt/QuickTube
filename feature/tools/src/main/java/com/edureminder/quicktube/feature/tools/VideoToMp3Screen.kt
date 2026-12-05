@@ -82,7 +82,7 @@ fun VideoToMp3Screen(onBack: () -> Unit) {
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.convert() }
 
     fun startConversion() {
-        // Android 10 and older save by file path and need the storage permission first; Android 11+ uses MediaStore.
+        // Android 9 and older save by file path and need the storage permission first; Android 10+ uses MediaStore.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !storage.granted()) {
             storage.request { granted ->
                 if (granted) startConversion() else toast.show("Storage permission is needed to save the audio", true)

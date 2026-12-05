@@ -82,10 +82,10 @@ class VideoToMp3Service : Service(), KoinComponent {
             return START_NOT_STICKY
         }
         if (job != null) {
-            // A start raced the previous conversion's cancel: don't disturb the running one, ask the user to retry.
-            if (controller.state.value !is VideoToMp3State.Running) {
-                controller.update(VideoToMp3State.Failed("Still finishing the previous conversion. Try again in a moment"))
-            }
+            // A start raced the previous conversion's cancel. If a conversion is genuinely still running (should not
+            // happen through the controller), leave it alone; otherwise report the race and stop this extra start.
+            if (controller.state.value is VideoToMp3State.Running) return START_NOT_STICKY
+            controller.update(VideoToMp3State.Failed("Still finishing the previous conversion. Try again in a moment"))
             stopEverything()
             return START_NOT_STICKY
         }
