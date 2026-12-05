@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -80,8 +82,8 @@ fun VideoToMp3Screen(onBack: () -> Unit) {
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.convert() }
 
     fun startConversion() {
-        // Android 10 and older save by file path and need the storage permission first.
-        if (!storage.granted()) {
+        // Android 10 and older save by file path and need the storage permission first; Android 11+ uses MediaStore.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !storage.granted()) {
             storage.request { granted ->
                 if (granted) startConversion() else toast.show("Storage permission is needed to save the audio", true)
             }
@@ -99,7 +101,7 @@ fun VideoToMp3Screen(onBack: () -> Unit) {
             Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).readableWidth(720.dp).padding(16.dp),
         ) {
             when (val state = ui.state) {
-                is VideoToMp3State.Running -> RunningCard(state, onCancel = vm::cancel)
+                is VideoToMp3State.Running -> RunningCard(state, format = ui.format, onCancel = vm::cancel)
                 is VideoToMp3State.Saved -> SavedCard(
                     audio = state.audio,
                     onOpen = { openAudio(context, state.audio, toast) },
@@ -127,9 +129,9 @@ fun VideoToMp3Screen(onBack: () -> Unit) {
                         AudioFormatOption.entries.forEachIndexed { index, option ->
                             QualityRow(
                                 option = option,
-                                selected = ui.output == option,
-                                // Each row's own estimate: length × that bitrate (not the selected one's).
-                                estimate = if (option.kbps > 0 && durationSec > 0) durationSec * option.kbps * 1000L / 8 else 0,
+                                selected = ui.format == option,
+                                // Each row's own estimate: length × that row's bitrate.
+                                estimate = option.estimateBytes(durationSec),
                                 onClick = { vm.chooseFormat(option) },
                             )
                             if (index != AudioFormatOption.entries.lastIndex) HLine()
@@ -137,7 +139,7 @@ fun VideoToMp3Screen(onBack: () -> Unit) {
                     }
                     Spacer(Modifier.height(20.dp))
                     PillButton(
-                        text = if (ui.output.kbps > 0) "Convert to MP3" else "Save the original audio",
+                        text = if (ui.format.kbps > 0) "Convert to MP3" else "Save the original audio",
                         onClick = ::startConversion,
                         modifier = Modifier.fillMaxWidth(),
                         icon = QtIcons.AudioFile,
@@ -185,7 +187,7 @@ private fun ChooserCard(info: VideoInfo?, loading: Boolean, onPick: () -> Unit) 
         QtCard {
             if (loading) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Text("Reading the video…", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 12.dp))
                 }
             } else if (info == null) {
@@ -224,7 +226,7 @@ private fun ChooserCard(info: VideoInfo?, loading: Boolean, onPick: () -> Unit) 
 
 @Composable
 private fun QualityRow(option: AudioFormatOption, selected: Boolean, estimate: Long, onClick: () -> Unit) {
-    val bg = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else androidx.compose.ui.graphics.Color.Transparent
+    val bg = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent
     Row(
         Modifier.fillMaxWidth().background(bg).pressable(scaleDown = 0.99f, haptic = true, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -249,7 +251,7 @@ private fun QualityRow(option: AudioFormatOption, selected: Boolean, estimate: L
         // Radio mark, like the download sheet's format list.
         Box(
             Modifier.size(20.dp).clip(CircleShape)
-                .background(if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent)
+                .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
                 .then(if (selected) Modifier else Modifier.border(1.5.dp, MaterialTheme.colorScheme.outline, CircleShape)),
             contentAlignment = Alignment.Center,
         ) {
@@ -259,7 +261,7 @@ private fun QualityRow(option: AudioFormatOption, selected: Boolean, estimate: L
 }
 
 @Composable
-private fun RunningCard(state: VideoToMp3State.Running, onCancel: () -> Unit) {
+private fun RunningCard(state: VideoToMp3State.Running, format: AudioFormatOption, onCancel: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.size(64.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
@@ -267,7 +269,7 @@ private fun RunningCard(state: VideoToMp3State.Running, onCancel: () -> Unit) {
         ) {
             Icon(QtIcons.AudioFile, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
         }
-        Text("Converting to MP3", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+        Text(format.runningLabel, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
         Text(
             state.title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp, start = 16.dp, end = 16.dp),
@@ -284,7 +286,7 @@ private fun RunningCard(state: VideoToMp3State.Running, onCancel: () -> Unit) {
         } else {
             LinearProgressIndicator(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape))
             Text(
-                "Reading the audio…", style = MaterialTheme.typography.labelMedium,
+                "Preparing…", style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp),
             )
         }

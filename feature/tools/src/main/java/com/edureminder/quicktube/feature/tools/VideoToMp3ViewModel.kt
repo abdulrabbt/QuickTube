@@ -1,8 +1,7 @@
 package com.edureminder.quicktube.feature.tools
 
-import android.app.Application
 import android.net.Uri
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.edureminder.quicktube.core.download.AudioFormatOption
 import com.edureminder.quicktube.core.download.LocalAudioConverter
@@ -16,7 +15,7 @@ import kotlinx.coroutines.launch
 
 data class VideoToMp3Ui(
     val video: VideoInfo? = null,
-    val output: AudioFormatOption = AudioFormatOption.MP3_192,
+    val format: AudioFormatOption = AudioFormatOption.MP3_192,
     /** True while the picked file's details are read. */
     val loading: Boolean = false,
     val state: VideoToMp3State = VideoToMp3State.Idle,
@@ -27,10 +26,9 @@ data class VideoToMp3Ui(
 
 /** The local "Video → MP3" tool: pick a video, choose the format, convert in the background. */
 class VideoToMp3ViewModel(
-    app: Application,
     private val converter: LocalAudioConverter,
     private val controller: VideoToMp3Controller,
-) : AndroidViewModel(app) {
+) : ViewModel() {
     private val _ui = MutableStateFlow(VideoToMp3Ui())
     val ui: StateFlow<VideoToMp3Ui> = _ui
 
@@ -54,15 +52,15 @@ class VideoToMp3ViewModel(
         }
     }
 
-    fun chooseFormat(output: AudioFormatOption) {
+    fun chooseFormat(format: AudioFormatOption) {
         if (_ui.value.running) return
-        _ui.update { it.copy(output = output) }
+        _ui.update { it.copy(format = format) }
     }
 
     fun convert() {
         val video = _ui.value.video ?: return
         if (_ui.value.running) return
-        controller.start(video.uri, _ui.value.output, video.name)
+        controller.start(video.uri, _ui.value.format, video.name)
     }
 
     fun cancel() = controller.cancel()
@@ -72,6 +70,4 @@ class VideoToMp3ViewModel(
         controller.reset()
         _ui.update { it.copy(video = null, pickError = null) }
     }
-
-    fun dismissPickError() = _ui.update { it.copy(pickError = null) }
 }

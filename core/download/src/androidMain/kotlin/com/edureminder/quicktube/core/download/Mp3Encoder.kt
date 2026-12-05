@@ -30,6 +30,9 @@ import java.io.File
 import java.io.IOException
 import java.nio.ByteOrder
 
+/** The file has no audio track at all: the tool turns this into "This video has no sound". */
+internal class NoAudioTrackException : IOException("No audio track in this file")
+
 /**
  * Converts any audio the phone can decode (AAC, Opus, Vorbis…) into an MP3: the platform decoder gives PCM, and
  * jump3r (LAME in plain Java) encodes it. Android has no MP3 encoder of its own.
@@ -86,7 +89,7 @@ internal object Mp3Encoder {
         try {
             val track = (0 until extractor.trackCount).firstOrNull {
                 extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/")
-            } ?: throw IOException("No audio track")
+            } ?: throw NoAudioTrackException()
             extractor.selectTrack(track)
             val format = extractor.getTrackFormat(track)
             codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!).apply { configure(format, null, null, 0); start() }

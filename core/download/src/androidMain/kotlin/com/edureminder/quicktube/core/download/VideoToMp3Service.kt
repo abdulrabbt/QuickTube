@@ -34,6 +34,7 @@ class VideoToMp3Service : Service(), KoinComponent {
     private val controller: VideoToMp3Controller by inject()
     private var job: Job? = null
     private var lastPercent = -1
+    private var timedOut = false
 
     override fun onCreate() {
         super.onCreate()
@@ -49,45 +50,61 @@ class VideoToMp3Service : Service(), KoinComponent {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_CANCEL) {
-            Log.i(TAG, "Conversion cancelled")
-            job?.cancel()
-            controller.update(VideoToMp3State.Idle)
-            stopEverything()
-            return START_NOT_STICKY
-        }
+        val action = intent?.action
         val uri = intent?.getStringExtra(EXTRA_URI)?.let(Uri::parse)
-        if (uri == null || job != null) {
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
-        val output = runCatching { AudioFormatOption.valueOf(intent.getStringExtra(EXTRA_FORMAT).orEmpty()) }
+        val format = runCatching { AudioFormatOption.valueOf(intent?.getStringExtra(EXTRA_FORMAT).orEmpty()) }
             .getOrDefault(AudioFormatOption.MP3_192)
-        val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Audio" }
+        val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Audio" }
+
+        // Every start may come from startForegroundService(): go foreground before doing anything else, exactly like
+        // DownloadService does. Stopping first would make Android kill the app ("did not then call startForeground").
         val inForeground = runCatching {
             ServiceCompat.startForeground(
-                this, ID_PROGRESS, notification(title, -1f),
+                this, ID_PROGRESS, notification(title, -1f, format),
                 if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
             )
         }.isSuccess
         if (!inForeground) {
             // Android 12+ refuses foreground starts from the background; the screen reports this instead.
             controller.update(VideoToMp3State.Failed("Couldn't run the conversion in the background"))
-            stopSelf(startId)
+            stopEverything()
             return START_NOT_STICKY
         }
+        if (action == ACTION_CANCEL) {
+            Log.i(TAG, "Conversion cancelled")
+            job?.cancel()
+            controller.update(VideoToMp3State.Idle)
+            stopEverything()
+            return START_NOT_STICKY
+        }
+        if (uri == null) {
+            stopEverything()
+            return START_NOT_STICKY
+        }
+        if (job != null) {
+            // A start raced the previous conversion's cancel: don't disturb the running one, ask the user to retry.
+            if (controller.state.value !is VideoToMp3State.Running) {
+                controller.update(VideoToMp3State.Failed("Still finishing the previous conversion. Try again in a moment"))
+            }
+            stopEverything()
+            return START_NOT_STICKY
+        }
+        timedOut = false
+        lastPercent = -1
         controller.update(VideoToMp3State.Running(title, -1f))
         job = CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             try {
-                val saved = converter.convert(uri, output, title) { progress ->
+                val info = converter.describe(uri)
+                val saved = converter.convert(info, format) { progress ->
                     // Both the notification and the tool screen follow the conversion.
                     controller.update(VideoToMp3State.Running(title, progress))
-                    updateProgress(title, progress)
+                    updateProgress(title, format, progress)
                 }
                 controller.update(VideoToMp3State.Saved(saved))
                 notifySaved(saved)
             } catch (e: CancellationException) {
-                controller.update(VideoToMp3State.Idle)
+                // A timeout already reported a failure: don't erase its message with a silent Idle.
+                if (!timedOut) controller.update(VideoToMp3State.Idle)
             } catch (e: Exception) {
                 val message = (e as? ConversionException)?.message ?: "The conversion failed"
                 controller.update(VideoToMp3State.Failed(message))
@@ -100,38 +117,43 @@ class VideoToMp3Service : Service(), KoinComponent {
         return START_NOT_STICKY
     }
 
-    /** Android 15+: the data-sync foreground window ran out; stop cleanly instead of being killed. */
+    /** Android 15+: the data-sync foreground window ran out; report it and stop cleanly instead of being killed. */
     override fun onTimeout(startId: Int, fgsType: Int) {
+        timedOut = true
         job?.cancel()
         controller.update(VideoToMp3State.Failed("The conversion stopped (Android's background time limit)"))
-        stopEverything(force = true)
+        stopEverything()
     }
 
-    private fun updateProgress(title: String, progress: Float) {
+    override fun onDestroy() {
+        job?.cancel()
+        super.onDestroy()
+    }
+
+    private fun updateProgress(title: String, format: AudioFormatOption, progress: Float) {
         if (progress >= 0f) {
             val percent = (progress * 100).toInt()
             if (percent == lastPercent) return
             lastPercent = percent
         }
-        runCatching { NotificationManagerCompat.from(this).notify(ID_PROGRESS, notification(title, progress)) }
+        runCatching { NotificationManagerCompat.from(this).notify(ID_PROGRESS, notification(title, progress, format)) }
     }
 
-    private fun notification(title: String, progress: Float): Notification {
+    private fun notification(title: String, progress: Float, format: AudioFormatOption): Notification {
+        val label = format.runningLabel
         val builder = NotificationCompat.Builder(this, CH_PROGRESS)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setContentIntent(openApp())
-            .addAction(0, "Cancel", PendingIntent.getService(
-                this, 1, cancelIntent(this), PendingIntent.FLAG_IMMUTABLE,
-            ))
+            .addAction(0, "Cancel", PendingIntent.getService(this, 1, cancelIntent(this), PendingIntent.FLAG_IMMUTABLE))
         if (progress in 0f..1f) {
             val percent = (progress * 100).toInt()
-            builder.setContentTitle("Converting to MP3 · $percent%")
+            builder.setContentTitle("$label · $percent%")
             builder.setProgress(100, percent, false)
         } else {
-            builder.setContentTitle("Converting to MP3")
+            builder.setContentTitle(label)
             builder.setProgress(0, 0, true)
         }
         builder.setContentText(title)
@@ -179,10 +201,10 @@ class VideoToMp3Service : Service(), KoinComponent {
         return PendingIntent.getActivity(this, 3, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
-    private fun stopEverything(force: Boolean = false) {
+    private fun stopEverything() {
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         runCatching { NotificationManagerCompat.from(this).cancel(ID_PROGRESS) }
-        if (force) stopSelf() else stopSelf()
+        stopSelf()
     }
 
     companion object {
@@ -191,17 +213,18 @@ class VideoToMp3Service : Service(), KoinComponent {
         internal const val EXTRA_URI = "uri"
         internal const val EXTRA_FORMAT = "format"
         internal const val EXTRA_TITLE = "title"
-        internal const val ID_PROGRESS = 43
-        internal const val ID_DONE = 1043
+        // Negative ids: download notifications use (task id % Int.MAX_VALUE) + 1000, so these can never collide.
+        internal const val ID_PROGRESS = -43
+        internal const val ID_DONE = -1043
         internal const val CH_PROGRESS = "conversions"
         internal const val CH_DONE = "conversions_done"
         private const val TAG = "VideoToMp3Service"
 
-        internal fun startIntent(context: Context, uri: Uri, output: AudioFormatOption, title: String): Intent =
+        internal fun startIntent(context: Context, uri: Uri, format: AudioFormatOption, title: String): Intent =
             Intent(context, VideoToMp3Service::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_URI, uri.toString())
-                .putExtra(EXTRA_FORMAT, output.name)
+                .putExtra(EXTRA_FORMAT, format.name)
                 .putExtra(EXTRA_TITLE, title)
 
         internal fun cancelIntent(context: Context): Intent =

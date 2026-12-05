@@ -23,10 +23,10 @@ class VideoToMp3Controller(private val context: Context) {
     private val _state = MutableStateFlow<VideoToMp3State>(VideoToMp3State.Idle)
     val state: StateFlow<VideoToMp3State> = _state
 
-    fun start(uri: Uri, output: AudioFormatOption, title: String) {
+    fun start(uri: Uri, format: AudioFormatOption, title: String) {
         if (_state.value is VideoToMp3State.Running) return
         _state.value = VideoToMp3State.Running(title, -1f)
-        runCatching { ContextCompat.startForegroundService(context, VideoToMp3Service.startIntent(context, uri, output, title)) }
+        runCatching { ContextCompat.startForegroundService(context, VideoToMp3Service.startIntent(context, uri, format, title)) }
             .onFailure { _state.value = VideoToMp3State.Failed("Couldn't start the conversion") }
     }
 
