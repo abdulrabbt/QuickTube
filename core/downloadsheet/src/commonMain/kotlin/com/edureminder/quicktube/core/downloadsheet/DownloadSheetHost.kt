@@ -165,7 +165,9 @@ fun DownloadSheetHost(
     val preferred by remember(prefs) { prefs.settings.map { it.defaultQuality } }.collectAsStateWithLifecycle("ASK")
     val selected = choices.firstOrNull { it.id == selectedId } ?: defaultChoice(choices, preferred)
     // A post's photos and videos: all of them ticked to start with.
-    var picked by remember(t, ui.options) { mutableStateOf(ui.options.map { it.id }.toSet()) }
+    // Keyed on the item ids, not ui.options: a size arriving later replaces options and must not undo the user's ticks.
+    val itemIds = remember(ui.options) { ui.options.map { it.id } }
+    var picked by remember(t, itemIds) { mutableStateOf(itemIds.toSet()) }
     val downloadPicked = start@{
         val chosen = ui.options.filter { it.id in picked }
         if (chosen.isEmpty()) return@start
@@ -205,10 +207,16 @@ fun DownloadSheetHost(
                                 Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
                             )
                         }
-                        ui.items -> LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                            item { SectionLabel(if (ui.options.size > 1) "${ui.options.size} items in this post" else "In this post") }
-                            items(ui.options, key = { it.id }) { o ->
-                                ItemRow(o, o.id in picked) { picked = if (o.id in picked) picked - o.id else picked + o.id }
+                        ui.items -> Column(Modifier.fillMaxWidth()) {
+                            // One tap to tick or untick every item: a carousel starts all ticked, so "Clear all" is
+                            // what makes picking a single photo quick.
+                            SelectionHeader(ui.options.size, picked.size, onToggleAll = {
+                                picked = toggleAll(picked, ui.options.map { it.id })
+                            })
+                            LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                                items(ui.options, key = { it.id }) { o ->
+                                    ItemRow(o, o.id in picked) { picked = if (o.id in picked) picked - o.id else picked + o.id }
+                                }
                             }
                         }
                         else -> {
@@ -247,6 +255,7 @@ fun DownloadSheetHost(
                 val n = picked.size
                 PillButton(
                     when {
+                        n == 0 -> "Select items to download"
                         ui.options.size == 1 -> "Download"
                         n == ui.options.size -> "Download all ($n)"
                         else -> "Download $n item${if (n == 1) "" else "s"}"
@@ -427,6 +436,41 @@ private fun SectionLabel(text: String) {
         modifier = Modifier.fillMaxWidth().padding(start = 20.dp, top = 10.dp, bottom = 2.dp),
     )
 }
+
+/**
+ * "7 items in this post · Clear all" above a post's photos and videos. A carousel arrives all ticked, so the action
+ * starts as "Clear all" (the quick way to keep a single photo) and turns into "Select all" once anything is
+ * unticked. With one item there is nothing to pick, so the action is hidden.
+ */
+@Composable
+private fun SelectionHeader(total: Int, picked: Int, onToggleAll: () -> Unit) {
+    val all = picked == total
+    Row(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 8.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            when {
+                total == 1 -> "In this post"
+                all -> "$total items in this post"
+                else -> "$picked of $total selected"
+            },
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        if (total > 1) Text(
+            if (all) "Clear all" else "Select all",
+            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.clip(RoundedCornerShape(50)).pressable(haptic = true, onClick = onToggleAll)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+    }
+}
+
+/** Ticks every item, or unticks them all when they already are: what "Select all" / "Clear all" does. */
+internal fun toggleAll(picked: Set<String>, ids: List<String>): Set<String> =
+    if (ids.isNotEmpty() && ids.all { it in picked }) emptySet() else ids.toSet()
 
 /** One-line hint under a format in the full list (what it's good for). */
 private fun hint(o: DownloadOption): String = when {
