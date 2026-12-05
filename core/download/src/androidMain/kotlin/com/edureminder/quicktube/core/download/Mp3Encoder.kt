@@ -1,8 +1,10 @@
 package com.edureminder.quicktube.core.download
 
+import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.net.Uri
 import de.sciss.jump3r.mp3.BitStream
 import de.sciss.jump3r.mp3.GainAnalysis
 import de.sciss.jump3r.mp3.GetAudio
@@ -43,10 +45,45 @@ internal object Mp3Encoder {
 
     suspend fun encode(input: File, output: File, kbps: Int = 192) {
         val extractor = MediaExtractor()
-        var codec: MediaCodec? = null
-        var lame: LameSession? = null
         try {
             extractor.setDataSource(input.path)
+            encode(extractor, output, kbps, durationMs = inputDurationMs(extractor), onProgress = null)
+        } finally {
+            extractor.release()
+        }
+    }
+
+    /**
+     * Converts the sound of the picked phone file [uri] (video or audio) into an MP3, calling [onProgress] with
+     * 0..1 while it goes (or -1 once when the length isn't known, so callers can show an indeterminate bar).
+     * [durationMs] is the caller's known length (e.g. from MediaMetadataRetriever); -1 to read it from the file.
+     */
+    suspend fun encode(
+        context: Context, uri: Uri, output: File, kbps: Int, durationMs: Long = -1, onProgress: (Float) -> Unit,
+    ) {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(context, uri, null)
+            val known = if (durationMs > 0) durationMs else inputDurationMs(extractor)
+            encode(extractor, output, kbps, durationMs = known, onProgress = onProgress)
+        } finally {
+            extractor.release()
+        }
+    }
+
+    /** The first audio track's length in ms, from the file itself; -1 when it doesn't say. */
+    private fun inputDurationMs(extractor: MediaExtractor): Long = runCatching {
+        val track = (0 until extractor.trackCount).firstOrNull {
+            extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/")
+        } ?: return -1L
+        extractor.getTrackFormat(track).getLong(MediaFormat.KEY_DURATION) / 1000
+    }.getOrDefault(-1L)
+
+    private suspend fun encode(extractor: MediaExtractor, output: File, kbps: Int, durationMs: Long, onProgress: ((Float) -> Unit)?) {
+        var codec: MediaCodec? = null
+        var lame: LameSession? = null
+        var lastPercent = -1
+        try {
             val track = (0 until extractor.trackCount).firstOrNull {
                 extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/")
             } ?: throw IOException("No audio track")
@@ -56,6 +93,7 @@ internal object Mp3Encoder {
             var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var float = false
+            if (onProgress != null && durationMs <= 0) onProgress(-1f)
             output.outputStream().buffered(1 shl 16).use { out ->
                 val info = MediaCodec.BufferInfo()
                 var inputDone = false
@@ -70,6 +108,13 @@ internal object Mp3Encoder {
                                 inputDone = true
                             } else {
                                 codec.queueInputBuffer(i, 0, n, extractor.sampleTime, 0)
+                                if (onProgress != null && durationMs > 0) {
+                                    val percent = (extractor.sampleTime / 1000 * 100 / durationMs).coerceIn(0, 100).toInt()
+                                    if (percent != lastPercent) {
+                                        lastPercent = percent
+                                        onProgress(percent / 100f)
+                                    }
+                                }
                                 extractor.advance()
                             }
                         }
@@ -96,13 +141,13 @@ internal object Mp3Encoder {
                 }
                 out.write(lame?.finish() ?: throw IOException("No audio decoded"))
             }
+            onProgress?.invoke(1f)
         } catch (e: Throwable) {
             output.delete()
             throw e
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
-            extractor.release()
         }
     }
 

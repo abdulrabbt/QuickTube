@@ -8,4 +8,5 @@ val toolsModule = module {
     viewModel { DeletedHistoryViewModel(get(), get(), get()) }
     viewModel { VaultViewModel(get(), get(), get()) }
     viewModel { StatusSaverViewModel(get(), get(), get()) }
+    viewModel { VideoToMp3ViewModel(get(), get(), get()) }
 }

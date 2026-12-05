@@ -25,6 +25,13 @@ object Events {
     const val SHARE_TO_DOWNLOAD = "share_to_download"
     const val SEARCH = "search"
     const val THEME_CHANGED = "theme_changed"
+    /**
+     * The local "Video → MP3" tool: [format] "mp3" or "m4a", [bitrate] in kbps (0 for the original track), and a short
+     * reason code for failures. Never the file name, path or any of the video's metadata.
+     */
+    const val LOCAL_AUDIO_CONVERT_STARTED = "local_audio_convert_started"
+    const val LOCAL_AUDIO_CONVERT_COMPLETED = "local_audio_convert_completed"
+    const val LOCAL_AUDIO_CONVERT_FAILED = "local_audio_convert_failed"
 }
 
 /** Used when Firebase isn't configured (e.g. a contributor's fork without google-services.json). */

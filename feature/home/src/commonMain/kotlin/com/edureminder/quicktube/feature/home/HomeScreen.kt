@@ -110,6 +110,8 @@ class HomeActions(
     val openSubscriptions: () -> Unit = {},
     val openPlaylists: (music: Boolean) -> Unit = {},
     val openLocalPlaylist: (Long) -> Unit = {},
+    /** The local "Video → MP3" tool (phone only: it converts a file picked from the phone). */
+    val openVideoToMp3: () -> Unit = {},
 )
 
 private val tabs = listOf("Search", "YouTube", "Music", "More")
