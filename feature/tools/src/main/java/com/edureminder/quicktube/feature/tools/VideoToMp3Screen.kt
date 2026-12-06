@@ -109,117 +109,141 @@ fun VideoToMp3Screen(onBack: () -> Unit) {
                 )
                 is VideoToMp3State.Failed -> FailedCard(state.message, onAnother = vm::reset)
                 VideoToMp3State.Idle -> {
-                    IntroCard()
-                    Spacer(Modifier.height(16.dp))
-                    ChooserCard(
-                        info = ui.video,
-                        loading = ui.loading,
-                        onPick = { picker.launch(arrayOf("video/*")) },
-                    )
-                    ui.pickError?.let { message ->
-                        Text(
-                            message, color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 4.dp, top = 8.dp),
-                        )
-                    }
-                    Spacer(Modifier.height(20.dp))
-                    SectionLabel("Quality")
-                    QtCard {
-                        val durationSec = ui.video?.durationSec ?: 0
-                        AudioFormatOption.entries.forEachIndexed { index, option ->
-                            QualityRow(
-                                option = option,
-                                selected = ui.format == option,
-                                // Each row's own estimate: length × that row's bitrate.
-                                estimate = option.estimateBytes(durationSec),
-                                onClick = { vm.chooseFormat(option) },
+                    val video = ui.video
+                    val chooseVideo = { picker.launch(arrayOf("video/*")) }
+                    when {
+                        // Nothing picked yet: one simple hero + one button. No quality list before a video exists.
+                        ui.loading -> LoadingCard()
+                        video == null -> {
+                            HeroCard()
+                            Spacer(Modifier.height(20.dp))
+                            PillButton("Choose a video", chooseVideo, Modifier.fillMaxWidth(), icon = QtIcons.Folder)
+                            ui.pickError?.let { message ->
+                                Text(
+                                    message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
+                                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                                )
+                            }
+                            Spacer(Modifier.height(22.dp))
+                            Text(
+                                "MP3 · 128K / 192K / 320K", style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
                             )
-                            if (index != AudioFormatOption.entries.lastIndex) HLine()
+                            Text(
+                                "Saved to Music/QuickTube · no internet needed", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            )
+                        }
+                        // Video chosen: the same screen turns into the conversion step.
+                        else -> {
+                            SectionLabel("Video")
+                            SelectedVideoCard(video, onPick = chooseVideo)
+                            ui.pickError?.let { message ->
+                                Text(
+                                    message, color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+                                )
+                            }
+                            Spacer(Modifier.height(20.dp))
+                            SectionLabel("Quality")
+                            QtCard {
+                                AudioFormatOption.entries.forEachIndexed { index, option ->
+                                    QualityRow(
+                                        option = option,
+                                        selected = ui.format == option,
+                                        // Each row's own estimate: length × that row's bitrate.
+                                        estimate = option.estimateBytes(video.durationSec),
+                                        onClick = { vm.chooseFormat(option) },
+                                    )
+                                    if (index != AudioFormatOption.entries.lastIndex) HLine()
+                                }
+                            }
+                            Spacer(Modifier.height(20.dp))
+                            PillButton(
+                                text = if (ui.format.kbps > 0) "Convert to MP3" else "Save the original audio",
+                                onClick = ::startConversion,
+                                modifier = Modifier.fillMaxWidth(),
+                                icon = QtIcons.AudioFile,
+                            )
+                            Text(
+                                "The video stays as it is. The audio is saved to Music/QuickTube and the conversion " +
+                                    "keeps running while the phone is locked.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+                            )
                         }
                     }
-                    Spacer(Modifier.height(20.dp))
-                    PillButton(
-                        text = if (ui.format.kbps > 0) "Convert to MP3" else "Save the original audio",
-                        onClick = ::startConversion,
-                        modifier = Modifier.fillMaxWidth(),
-                        icon = QtIcons.AudioFile,
-                        enabled = ui.video != null && !ui.loading,
-                    )
-                    Text(
-                        "The video stays as it is. The audio is saved to Music/QuickTube and the conversion keeps " +
-                            "running while the phone is locked.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
-                    )
                 }
             }
         }
     }
 }
 
+/** Empty state: one big icon + explanation. The conversion options only appear after a video is picked. */
 @Composable
-private fun IntroCard() {
+private fun HeroCard() {
+    Column(Modifier.fillMaxWidth().padding(top = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(88.dp).clip(RoundedCornerShape(26.dp))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(QtIcons.AudioFile, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(44.dp))
+        }
+        Text(
+            "Turn a video into MP3", style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(top = 22.dp),
+        )
+        Text(
+            "Pick a video from your phone. Its sound is saved as an MP3 — nothing else changes.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp, start = 16.dp, end = 16.dp),
+        )
+    }
+}
+
+/** Shown while the picked file's details are read. */
+@Composable
+private fun LoadingCard() {
     QtCard {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            Text("Reading the video…", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 12.dp))
+        }
+    }
+}
+
+/** The chosen video, with a way to change it. */
+@Composable
+private fun SelectedVideoCard(info: VideoInfo, onPick: () -> Unit) {
+    QtCard {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(52.dp).clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                Modifier.size(52.dp).clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(QtIcons.AudioFile, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+                Icon(QtIcons.Movie, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
             }
-            Column(Modifier.padding(start = 14.dp)) {
-                Text("Turn a video into MP3", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "Pick any video from your phone — gallery, files or downloads. No internet needed.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                Text(info.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val meta = listOfNotNull(
+                    info.durationSec.takeIf { it > 0 }?.let { Format.duration(it) },
+                    info.sizeBytes.takeIf { it > 0 }?.let { Format.bytes(it) },
+                ).joinToString("  ·  ")
+                if (meta.isNotEmpty()) Text(
+                    meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 3.dp),
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun ChooserCard(info: VideoInfo?, loading: Boolean, onPick: () -> Unit) {
-    Column(Modifier.fillMaxWidth()) {
-        SectionLabel("Video")
-        QtCard {
-            if (loading) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Text("Reading the video…", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 12.dp))
-                }
-            } else if (info == null) {
-                PillButton("Choose a video", onPick, Modifier.fillMaxWidth().padding(14.dp), icon = QtIcons.Folder)
-            } else {
-                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(52.dp).clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(QtIcons.Movie, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
-                    }
-                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                        Text(info.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        val meta = listOfNotNull(
-                            info.durationSec.takeIf { it > 0 }?.let { Format.duration(it) },
-                            info.sizeBytes.takeIf { it > 0 }?.let { Format.bytes(it) },
-                        ).joinToString("  ·  ")
-                        if (meta.isNotEmpty()) Text(
-                            meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 3.dp),
-                        )
-                    }
-                    Text(
-                        "Change", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clip(RoundedCornerShape(50)).pressable(haptic = true, onClick = onPick)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                    )
-                }
-            }
+            Text(
+                "Change", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.clip(RoundedCornerShape(50)).pressable(haptic = true, onClick = onPick)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            )
         }
     }
 }
