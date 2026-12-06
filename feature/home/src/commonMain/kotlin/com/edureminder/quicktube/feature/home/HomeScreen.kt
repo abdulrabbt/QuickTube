@@ -16,10 +16,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.unit.IntOffset
-import com.edureminder.quicktube.core.designsystem.IconTile
 import com.edureminder.quicktube.core.designsystem.pressable
 import com.edureminder.quicktube.core.ui.centeringPadding
-import com.edureminder.quicktube.core.ui.isMobilePlatform
 import com.edureminder.quicktube.core.ui.BrandTile
 import com.edureminder.quicktube.core.ui.FeedSkeleton
 import com.edureminder.quicktube.core.ui.TilesSkeleton
@@ -226,7 +224,6 @@ private fun DiscoverTab(
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
         // Tablets and desktop windows: one comfortable column in the middle instead of edge-to-edge rows.
         val side = maxWidth.centeringPadding(720.dp)
-        val wideTiles = maxWidth >= 640.dp
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = side, end = side, bottom = 28.dp + LocalBottomBarHeight.current)) {
             item(key = "hero") {
                 Column(
@@ -322,23 +319,6 @@ private fun DiscoverTab(
                 DiscoverHeader("Recommended for you", QtIcons.TrendingUp, onSeeTrending)
                 TrendingCarousel(feed.items.take(12), loading = feed.items.isEmpty(), onOpen = actions.openItem, onDownload = onDownload)
             }
-            item(key = "features") {
-                DiscoverHeader("Do more with QuickTube", QtIcons.Bolt, null)
-                EqualHeightGrid(Modifier.padding(horizontal = 16.dp), columns = if (wideTiles) 3 else 2) {
-                    FeatureTile("Bulk download", "Hundreds of links or a .txt file", QtIcons.Checklist, Color(0xFFFF8A3D), Modifier, actions.openBulk)
-                    // Sharing from other apps, the in-app browser, the vault and WhatsApp statuses are phone features.
-                    if (isMobilePlatform) {
-                        FeatureTile("Share to download", "From YouTube, Facebook, TikTok…", QtIcons.Share, Color(0xFF2FCB7A), Modifier) { actions.openHowTo("YOUTUBE") }
-                        FeatureTile("Browse any site", "Videos are detected automatically", QtIcons.Public, Color(0xFF4C8DFF), Modifier, actions.openSites)
-                        FeatureTile("Private vault", "Hide files behind a PIN", QtIcons.Lock, Color(0xFFFF5C93), Modifier, actions.openVault)
-                        FeatureTile("WhatsApp status", "Save statuses you've viewed", QtIcons.Downloading, Color(0xFF25D366), Modifier) { actions.openHowTo("WHATSAPP") }
-                        FeatureTile("Watch history", "Pick up where you left off", QtIcons.History, Color(0xFF9B6BFF), Modifier, actions.openWatchHistory)
-                    } else {
-                        FeatureTile("Paste any link", "1800+ sites: copy a video's link, paste it here", QtIcons.ContentPaste, Color(0xFF4C8DFF), Modifier, actions.openSites)
-                        FeatureTile("Music to MP3", "Search the Music tab, pick MP3 or FLAC", QtIcons.LibraryMusic, Color(0xFF9B6BFF), Modifier) { actions.openSearch("") }
-                    }
-                }
-            }
         }
         }
     }
@@ -407,42 +387,6 @@ private fun TrendingCarousel(items: List<MediaItem>, loading: Boolean, onOpen: (
                     ) { Icon(QtIcons.Download, "Download", tint = Color.White, modifier = Modifier.size(20.dp)) }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun FeatureTile(
-    title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color,
-    modifier: Modifier, onClick: () -> Unit,
-) {
-    Column(
-        modifier.clip(RoundedCornerShape(22.dp))
-            .background(Brush.linearGradient(listOf(tint.copy(alpha = 0.16f), MaterialTheme.colorScheme.surfaceContainerLow)))
-            .border(1.dp, tint.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
-            .pressable(scaleDown = 0.96f, onClick = onClick).padding(16.dp),
-    ) {
-        IconTile(icon, tint = tint, size = 42.dp)
-        Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 14.dp))
-        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 2.dp))
-    }
-}
-
-/**
- * Two columns of tiles that all take the height of the tallest one, so every card is the same size and no text
- * is cut (wrapping titles or a large system font just make all cards taller).
- */
-@Composable
-private fun EqualHeightGrid(modifier: Modifier, gap: androidx.compose.ui.unit.Dp = 12.dp, columns: Int = 2, content: @Composable () -> Unit) {
-    androidx.compose.ui.layout.Layout(content, modifier) { measurables, constraints ->
-        val space = gap.roundToPx()
-        val cellWidth = (constraints.maxWidth - space * (columns - 1)) / columns
-        val cellHeight = measurables.maxOfOrNull { it.maxIntrinsicHeight(cellWidth) } ?: 0
-        val cells = measurables.map { it.measure(androidx.compose.ui.unit.Constraints.fixed(cellWidth, cellHeight)) }
-        val rows = (cells.size + columns - 1) / columns
-        layout(constraints.maxWidth, (rows * cellHeight + (rows - 1) * space).coerceAtLeast(0)) {
-            cells.forEachIndexed { i, cell -> cell.place((i % columns) * (cellWidth + space), (i / columns) * (cellHeight + space)) }
         }
     }
 }
