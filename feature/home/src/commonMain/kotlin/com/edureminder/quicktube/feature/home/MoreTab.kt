@@ -37,13 +37,15 @@ private val morePlatforms = listOf(
 /** The app's own tools, one tap from More. */
 private class Shortcut(val title: String, val hint: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val color: Long, val open: (HomeActions) -> Unit)
 
-private val shortcuts = listOf(
+private val shortcuts = listOfNotNull(
     Shortcut("Bulk download", "Many links at once", QtIcons.Checklist, 0xFFFF8A3D) { it.openBulk() },
     Shortcut("Subscriptions", "Channels you follow and their new videos", QtIcons.Subscriptions, 0xFFFF0033) { it.openSubscriptions() },
     Shortcut("Video playlists", if (isMobilePlatform) "Made on this phone" else "Made in QuickTube", QtIcons.PlaylistPlay, 0xFF4C8DFF) { it.openPlaylists(false) },
     Shortcut("Music playlists", "Songs you saved", QtIcons.LibraryMusic, 0xFFB65CFF) { it.openPlaylists(true) },
     Shortcut("Watch history", "Pick up where you left off", QtIcons.History, 0xFF9B6BFF) { it.openWatchHistory() },
     Shortcut("Browse sites", if (isMobilePlatform) "Videos are detected automatically" else "Open a site, copy a video's link, paste it here", QtIcons.Public, 0xFF2FCB7A) { it.openSites() },
+    // Phone-only: picks a video file from the phone with the system picker.
+    if (isMobilePlatform) Shortcut("Video to MP3", "Any video on your phone → audio file", QtIcons.AudioFile, 0xFFFFB547) { it.openVideoToMp3() } else null,
 )
 
 @Composable

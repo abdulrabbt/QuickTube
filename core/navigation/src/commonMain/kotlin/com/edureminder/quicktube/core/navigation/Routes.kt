@@ -66,3 +66,5 @@ const val GALLERY_AUDIOS = Long.MIN_VALUE + 3
 @Serializable data object DeletedHistoryRoute
 @Serializable data object StatusSaverRoute
 @Serializable data object VaultRoute
+/** Local "Video → MP3": pick a video on the phone, save its sound as an MP3. */
+@Serializable data object VideoToMp3Route

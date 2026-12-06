@@ -83,6 +83,7 @@ import com.edureminder.quicktube.feature.tools.DeletedHistoryScreen
 import com.edureminder.quicktube.feature.tools.RecycleBinScreen
 import com.edureminder.quicktube.feature.tools.StatusSaverScreen
 import com.edureminder.quicktube.feature.tools.VaultScreen
+import com.edureminder.quicktube.feature.tools.VideoToMp3Screen
 import com.edureminder.quicktube.feature.home.HomeScreen
 import com.edureminder.quicktube.feature.home.GamesScreen
 import com.edureminder.quicktube.feature.home.HowToScreen
@@ -238,6 +239,7 @@ fun AppNavHost(nav: NavHostController) {
                         openSubscriptions = { nav.navigate(SubscriptionsRoute) },
                         openPlaylists = { music -> nav.navigate(LocalPlaylistsRoute(music)) },
                         openLocalPlaylist = { id -> nav.navigate(LocalPlaylistRoute(id)) },
+                        openVideoToMp3 = { nav.navigate(VideoToMp3Route) },
                     ),
                     Modifier.statusBarsPadding(),
                 )
@@ -330,6 +332,7 @@ fun AppNavHost(nav: NavHostController) {
             composable<RecycleBinRoute> { RecycleBinScreen(nav::popBackStack, onHistory = { nav.navigate(DeletedHistoryRoute) }) }
             composable<DeletedHistoryRoute> { DeletedHistoryScreen(nav::popBackStack) }
             composable<VaultRoute> { VaultScreen(nav::popBackStack, onOpenPlayer = { nav.navigate(PlayerRoute) { launchSingleTop = true } }) }
+            composable<VideoToMp3Route> { VideoToMp3Screen(nav::popBackStack) }
             composable<SearchRoute> { e ->
                 SearchScreen(
                     e.toRoute<SearchRoute>().initial,
