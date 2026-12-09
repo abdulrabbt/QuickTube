@@ -70,4 +70,12 @@ class VideoToMp3ViewModel(
         controller.reset()
         _ui.update { it.copy(video = null, pickError = null) }
     }
+
+    override fun onCleared() {
+        // Backing out of the screen dismisses a finished or failed conversion: opening the tool again
+        // must start at the picker, not at the old "Saved" card. A conversion still running in the
+        // background is kept — controller.reset() is a no-op then, so its progress (and final result)
+        // still shows when the screen is opened again.
+        controller.reset()
+    }
 }
