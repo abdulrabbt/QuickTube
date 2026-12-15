@@ -300,8 +300,12 @@ private fun RunningCard(state: VideoToMp3State.Running, format: AudioFormatOptio
         )
         Spacer(Modifier.height(24.dp))
         if (state.progress in 0f..1f) {
+            // Material3 1.4 draws a small "stop indicator" dot in the accent colour at the end of the track at every
+            // progress value, which reads as a stray green mark before the bar is done. Turn it off: the bar should
+            // only be green where it has actually progressed, and fully green at 100%.
             LinearProgressIndicator(
                 progress = { state.progress }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                drawStopIndicator = {},
             )
             Text(
                 "${(state.progress * 100).toInt()}%", style = MaterialTheme.typography.labelMedium,
