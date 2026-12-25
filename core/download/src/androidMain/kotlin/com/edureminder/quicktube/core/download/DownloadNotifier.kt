@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -16,10 +17,14 @@ import com.edureminder.quicktube.core.data.SettingsRepository
 import com.edureminder.quicktube.core.database.DownloadDao
 import com.edureminder.quicktube.core.database.DownloadEntity
 import com.edureminder.quicktube.core.model.DownloadStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 internal class DownloadNotifier(
     private val context: Context,
@@ -29,7 +34,12 @@ internal class DownloadNotifier(
     private val nm = NotificationManagerCompat.from(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var serviceRunning = false
-    @Volatile private var lastRefresh = 0L
+    /** Last redraw time; only [refreshLoop] touches it. */
+    private var lastRefresh = 0L
+    /** Conflated so a burst of progress callbacks collapses into one redraw of the latest state. */
+    private val refreshRequests = Channel<Boolean>(Channel.CONFLATED)
+    /** 0..1 while the first task is converting to MP3; absent means "unknown" (indeterminate). */
+    private val conversionPct = ConcurrentHashMap<Long, Float>()
 
     init {
         if (Build.VERSION.SDK_INT >= 26) {
@@ -41,6 +51,7 @@ internal class DownloadNotifier(
                 NotificationChannel(CH_DONE, "Download completed", NotificationManager.IMPORTANCE_DEFAULT),
             )
         }
+        scope.launch { refreshLoop() }
     }
 
     /** The service couldn't go foreground and stopped; the next download tries to start it again. */
@@ -48,9 +59,6 @@ internal class DownloadNotifier(
 
     /** Starts/stops the foreground service and redraws the progress notification. */
     fun refresh(hasWork: Boolean) {
-        val now = System.currentTimeMillis()
-        if (hasWork && serviceRunning && now - lastRefresh < 700) return
-        lastRefresh = now
         if (hasWork && !serviceRunning) {
             // Android 12+ refuses foreground-service starts while the app is in the background;
             // downloads keep running in-process and the service starts next time we're allowed.
@@ -59,21 +67,55 @@ internal class DownloadNotifier(
                 ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
             }.isSuccess
         }
-        scope.launch {
-            val running = dao.byStatus(listOf(DownloadStatus.RUNNING, DownloadStatus.MERGING, DownloadStatus.QUEUED))
-            if (running.isEmpty() && !hasWork) {
-                minimalShown = false
-                // Never stopService(): a stop that lands before the service went foreground crashes the app.
-                if (serviceRunning) DownloadService.requestStop()
-                serviceRunning = false
-                nm.cancel(ID_PROGRESS)
-                return@launch
+        refreshRequests.trySend(hasWork)
+    }
+
+    /**
+     * One consumer redraws at most once per [REFRESH_INTERVAL_MS], always from the latest state: requests that
+     * arrive inside the interval are conflated and drawn when it ends, never dropped. That trailing draw is what
+     * gets a state change with no later progress tick — e.g. the switch to MERGING / MP3 conversion — on screen.
+     */
+    private suspend fun refreshLoop() {
+        for (first in refreshRequests) {
+            var hasWork = first
+            val wait = if (hasWork && serviceRunning) lastRefresh + REFRESH_INTERVAL_MS - System.currentTimeMillis() else 0L
+            if (wait > 0) delay(wait)
+            while (true) hasWork = refreshRequests.tryReceive().getOrNull() ?: break
+            lastRefresh = System.currentTimeMillis()
+            try {
+                draw(hasWork)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // One failed redraw must not end the only refresh consumer (notifications would freeze for good).
+                Log.w(TAG, "Notification refresh failed", e)
             }
-            if (!canPost()) return@launch
-            // "Download progress" off: Android still needs a notification while downloads run, so it's one quiet line.
-            if (settings.current().notifyProgress) nm.notify(ID_PROGRESS, progressNotification(running))
-            else if (!minimalShown) { nm.notify(ID_PROGRESS, minimalNotification()); minimalShown = true }
         }
+    }
+
+    private suspend fun draw(hasWork: Boolean) {
+        val running = dao.byStatus(listOf(DownloadStatus.RUNNING, DownloadStatus.MERGING, DownloadStatus.QUEUED))
+        if (running.isEmpty() && !hasWork) {
+            minimalShown = false
+            conversionPct.clear()
+            // Never stopService(): a stop that lands before the service went foreground crashes the app.
+            if (serviceRunning) DownloadService.requestStop()
+            serviceRunning = false
+            nm.cancel(ID_PROGRESS)
+            return
+        }
+        // Drop conversion percentages of tasks that finished, failed or were removed.
+        if (conversionPct.isNotEmpty()) conversionPct.keys.retainAll(running.mapTo(HashSet()) { it.id })
+        if (!canPost()) return
+        // "Download progress" off: Android still needs a notification while downloads run, so it's one quiet line.
+        if (settings.current().notifyProgress) nm.notify(ID_PROGRESS, progressNotification(running))
+        else if (!minimalShown) { nm.notify(ID_PROGRESS, minimalNotification()); minimalShown = true }
+    }
+
+    /** Reports 0..1 of the MP3 conversion of task [id], or -1 when its length is unknown. */
+    fun conversionProgress(id: Long, fraction: Float) {
+        if (fraction < 0f) conversionPct.remove(id) else conversionPct[id] = fraction.coerceIn(0f, 1f)
+        refresh(true)
     }
 
     @Volatile private var minimalShown = false
@@ -86,22 +128,13 @@ internal class DownloadNotifier(
         .build()
 
     fun progressNotification(running: List<DownloadEntity>): android.app.Notification {
-        val first = running.firstOrNull()
-        val total = running.sumOf { (it.totalBytes + it.audioTotalBytes.coerceAtLeast(0)).coerceAtLeast(0) }
-        val done = running.sumOf { it.downloadedBytes + it.audioDownloadedBytes }
-        val percent = if (total > 0) (done * 100 / total).toInt() else 0
-        val title = when {
-            first == null -> "Preparing downloads"
-            running.size == 1 -> first.title
-            else -> "Downloading ${running.size} files"
-        }
-        val text = if (first?.status == DownloadStatus.MERGING) { if (first.filePath.endsWith(".mp3", ignoreCase = true)) "Converting to MP3…" else "Processing video…" }
-        else "${Format.bytes(done)} / ${if (total > 0) Format.bytes(total) else "--"}"
+        val conversion = running.firstOrNull()?.let { first -> conversionPct[first.id]?.let { (it * 100).toInt() } }
+        val display = downloadProgressDisplay(running, conversion)
         return NotificationCompat.Builder(context, CH_PROGRESS)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setProgress(100, percent, total <= 0)
+            .setContentTitle(display.title)
+            .setContentText(display.text)
+            .setProgress(100, display.percent, display.indeterminate)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -153,5 +186,48 @@ internal class DownloadNotifier(
         const val CH_DONE = "downloads_done"
         const val ID_PROGRESS = 42
         const val EXTRA_OPEN = "open"
+        private const val TAG = "DownloadNotifier"
+        /** How often the ongoing notification may be redrawn (progress updates arrive twice a second). */
+        private const val REFRESH_INTERVAL_MS = 700L
     }
+}
+
+/** What the ongoing download notification should show; a pure function so it can be tested on the host. */
+internal data class DownloadProgressDisplay(
+    val title: String,
+    val text: String,
+    val percent: Int,
+    val indeterminate: Boolean,
+)
+
+/**
+ * Derives the notification's title, status line and bar from the rows being worked on. During MERGING the byte
+ * count is already at 100%, so the bar must not sit on a stale percentage: an MP3 conversion reports its own
+ * [conversionPercent] when known, and every other processing step is indeterminate (like the in-app screen).
+ */
+internal fun downloadProgressDisplay(running: List<DownloadEntity>, conversionPercent: Int? = null): DownloadProgressDisplay {
+    val first = running.firstOrNull()
+    val total = running.sumOf { (it.totalBytes + it.audioTotalBytes.coerceAtLeast(0)).coerceAtLeast(0) }
+    val done = running.sumOf { it.downloadedBytes + it.audioDownloadedBytes }
+    val percent = if (total > 0) (done * 100 / total).toInt() else 0
+    val title = when {
+        first == null -> "Preparing downloads"
+        running.size == 1 -> first.title
+        else -> "Downloading ${running.size} files"
+    }
+    val merging = first?.status == DownloadStatus.MERGING
+    val convertingMp3 = first?.filePath?.endsWith(".mp3", ignoreCase = true) == true
+    val converted = if (merging && convertingMp3) conversionPercent?.coerceIn(0, 100) else null
+    val text = when {
+        !merging -> "${Format.bytes(done)} / ${if (total > 0) Format.bytes(total) else "--"}"
+        convertingMp3 && converted != null -> "Converting to MP3… $converted%"
+        convertingMp3 -> "Converting to MP3…"
+        else -> "Processing video…"
+    }
+    return DownloadProgressDisplay(
+        title = title,
+        text = text,
+        percent = converted ?: percent,
+        indeterminate = if (merging) converted == null else total <= 0,
+    )
 }

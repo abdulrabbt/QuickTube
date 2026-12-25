@@ -46,11 +46,11 @@ internal object Mp3Encoder {
             (h[0].toInt() and 0xFF == 0xFF && h[1].toInt() and 0xE0 == 0xE0 && h[1].toInt() and 0x06 != 0)
     }.getOrDefault(false)
 
-    suspend fun encode(input: File, output: File, kbps: Int = 192) {
+    suspend fun encode(input: File, output: File, kbps: Int = 192, onProgress: ((Float) -> Unit)? = null) {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(input.path)
-            encode(extractor, output, kbps, durationMs = inputDurationMs(extractor), onProgress = null)
+            encode(extractor, output, kbps, durationMs = inputDurationMs(extractor), onProgress = onProgress)
         } finally {
             extractor.release()
         }
