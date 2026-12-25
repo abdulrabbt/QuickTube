@@ -563,7 +563,9 @@ internal class DownloadEngine(
         if (wantMp3) {
             // "MP3 320K" → 320 kbps (192 when the label has no number).
             val kbps = e.quality?.let { Regex("""(\d{2,3})K""").find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 192
-            out = mergeLock.withLock { audio.toMp3(out, work, kbps) }
+            out = mergeLock.withLock {
+                audio.toMp3(out, work, kbps) { fraction -> notifier.conversionProgress(e.id, fraction) }
+            }
             if (!isPrivate && out != target) out = moveFile(out, target)
         }
         if (wantOther) {

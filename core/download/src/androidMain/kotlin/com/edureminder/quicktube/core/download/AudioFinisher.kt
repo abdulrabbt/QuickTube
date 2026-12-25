@@ -16,11 +16,11 @@ import java.io.File
  */
 internal class AudioFinisher(private val context: Context, private val http: OkHttpClient) {
     /** Converts [file] (any audio the phone decodes) into the MP3 [target] wants; returns the MP3. */
-    suspend fun toMp3(file: File, target: File, kbps: Int = 192): File {
+    suspend fun toMp3(file: File, target: File, kbps: Int = 192, onProgress: (Float) -> Unit = {}): File {
         if (Mp3Encoder.isMp3(file)) return file
         val mp3 = File(target.parentFile ?: file.parentFile, target.nameWithoutExtension + ".encoding.mp3")
         val started = System.currentTimeMillis()
-        Mp3Encoder.encode(file, mp3, kbps)
+        Mp3Encoder.encode(file, mp3, kbps, onProgress)
         Log.i(TAG, "MP3 conversion took ${System.currentTimeMillis() - started} ms")
         if (file != mp3) file.delete()
         return mp3
